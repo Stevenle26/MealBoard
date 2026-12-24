@@ -73,7 +73,53 @@ function aggregate(w){
  return list.map(i=>{const o=(w.overrides||{})[i.key];if(!i.custom&&o&&o.base===i.signature){return {...i,baseSignature:i.signature,qty:o.qty,unit:o.unit,adjusted:true,signature:i.signature+"|adjusted|"+o.qty+"|"+o.unit}}return {...i,baseSignature:i.signature}}).sort((a,b)=>a.name.localeCompare(b.name));
 }
 function marked(i){return !!week().checks[i.key]&&week().checks[i.key]===i.signature}
-function listCount(){return aggregate(week()).filter(i=>!marked(i)).length}
+// Household-wide pantry preferences; explicit custom grocery items remain on the shopping list.
+function stapleKey(name){return aisleKey(canonicalName(name))}
+function isStaple(i){return !i.custom&&Object.hasOwn(state.pantryStaples||{},stapleKey(i.name))}
+function setStaple(name,on){
+ name=String(name).trim().replace(/\s+/g," ");if(!name||name.length>100)return false;
+ const k=stapleKey(name);
+ if(on){state.pantryStaples ||= {};state.pantryStaples[k]=name;if(week().seasoningStatus&&Object.hasOwn(week().seasoningStatus,k))delete week().seasoningStatus[k]}
+ else if(Object.hasOwn(state.pantryStaples||{},k)){
+  delete state.pantryStaples[k];
+  setWeeklyOwned(name,false);
+  if(!Object.keys(state.pantryStaples).length)delete state.pantryStaples;
+  for(const i of aggregate(week()))if(!i.custom&&stapleKey(i.name)===k)delete week().checks[i.key];
+ }
+ return true;
+}
+function seasoningCandidate(i){
+ if(isStaple(i))return true;
+ const n=i.name.toLowerCase().replace(/[-–]/g," ");
+ // Match seasonings and dried herbs, not fresh produce or main ingredients.
+ if(/\b(fresh|frozen)\b/.test(n)||i.department==="Produce"&&!/\b(dried|powder|seasoning|spice)\b/.test(n))return false;
+ return /\b(seasonings?|spices?|paprika|cumin|cinnamon|turmeric|nutmeg|cardamom|allspice|cayenne|oregano|thyme|rosemary|sage|marjoram|bay leaves?|bay leaf|peppercorns?|chili flakes|chilli flakes|red pepper flakes|black pepper|white pepper|salt|msg|garlic powder|onion powder|chili powder|chilli powder|curry powder|garam masala|dried (basil|parsley|cilantro|dill|chives|herbs?|chiles?|chilies)|ground (ginger|coriander|cloves|mustard)|crushed red pepper|lemon pepper|chipotle powder)\b/.test(n)||/^(dried )?(basil|parsley|dill|chives|coriander|cloves)$/.test(n);
+}
+function weekOwned(i,w=week()){
+ if(i.custom)return false;
+ const k=stapleKey(i.name);
+ return Object.hasOwn(w.seasoningStatus||{},k)?w.seasoningStatus[k]===true:isStaple(i);
+}
+function setWeeklyOwned(name,on,w=week()){
+ const k=stapleKey(name),old=w.seasoningStatus?.[k];
+ w.seasoningStatus ||= {};w.seasoningStatus[k]=!!on;
+ if(!on&&old!==false)for(const i of aggregate(w))if(!i.custom&&stapleKey(i.name)===k)delete w.checks[i.key];
+}
+function shoppingItems(w=week()){return aggregate(w).filter(i=>!weekOwned(i,w))}
+function recipeSeasonings(r){return [...new Map(r.ingredients.filter(seasoningCandidate).map(i=>[stapleKey(i.name),i])).values()]}
+function renderWeekSeasonings(){
+ const w=week(),items=[...new Map(aggregate(w).filter(i=>!i.custom&&Object.hasOwn(w.seasoningStatus||{},stapleKey(i.name))).map(i=>[stapleKey(i.name),i])).values()];
+ if(!items.length)return "";
+ return '<section class="surface"><h3>This week’s seasoning check</h3><p class="note">Change availability here anytime. These choices apply to this week only.</p>'+items.map(i=>'<div class="grocery-row"><span class="grow">'+esc(i.name)+'<small style="display:block">'+(weekOwned(i,w)?"On hand":"Need to buy")+'</small></span><button class="mini" data-week-seasoning="'+esc(stapleKey(i.name))+'">'+(weekOwned(i,w)?"Need to buy":"Have it")+'</button></div>').join("")+'</section>';
+}
+function listCount(){return shoppingItems().filter(i=>!marked(i)).length}
+function renderPantry(){
+ const entries=Object.entries(state.pantryStaples||{}).sort((a,b)=>a[1].localeCompare(b[1]));
+ const suggestions=[...new Set(recipes.flatMap(r=>r.ingredients.map(i=>i.name)))].filter(name=>!isStaple({name})).sort((a,b)=>a.localeCompare(b));
+ return '<section class="surface"><h3>Always have on hand</h3><p class="note">Save spices, seasonings and other staples here once. They stay in recipes and are skipped unless you choose to buy them for a particular week.</p>'+
+ (entries.length?'<div style="margin:12px 0">'+entries.map(([k,name])=>'<div class="grocery-row"><span class="grow" style="overflow-wrap:anywhere">'+esc(name)+'</span><button class="mini" data-remove-staple="'+esc(k)+'" aria-label="Buy '+esc(name)+' again">Buy again</button></div>').join("")+'</div>':'')+
+ '<form id="pantryForm" class="add-form"><input name="name" list="pantrySuggestions" maxlength="100" required placeholder="e.g. Garlic powder" aria-label="Pantry staple"><datalist id="pantrySuggestions">'+suggestions.map(name=>'<option value="'+esc(name)+'"></option>').join("")+'</datalist><button class="full">Save pantry staple</button></form><p class="note" style="margin-top:10px">Running low? Tap Buy again to include it in planned meals’ shopping lists, or add it as a custom grocery item for a one-time refill.</p></section>';
+}
 function updateTop(){$("topCount").textContent=listCount();$("pageDate").textContent=weekLabel(state.week);$("pageTitle").textContent=labels[page];$("nav").innerHTML=Object.keys(labels).map(p=>'<button class="nav '+(page===p?"active":"")+'" data-nav="'+p+'" '+(page===p?'aria-current="page"':'')+'><svg viewBox="0 0 24 24" aria-hidden="true">'+icons[p]+'</svg>'+({discover:"Discover",planner:"Planner",groceries:"Groceries",favorites:"Favorites",backup:"Backup",household:"Household"}[p])+'</button>').join("")}
 function render(){updateTop();if(page==="discover"||page==="favorites")renderDiscover();if(page==="planner")renderPlanner();if(page==="groceries")renderGroceries();if(page==="backup")renderBackup();if(page==="household")renderHousehold();save()}
 function options(values,selected){return values.map(v=>'<option '+(v===selected?"selected":"")+'>'+esc(v)+'</option>').join("")}
@@ -146,9 +192,9 @@ function aisleOptions(name,department="Other"){const saved=state.aislePreference
 function setAisle(name,value){if(value&&wincoIds.has(value)){state.aislePreferences=state.aislePreferences||{};state.aislePreferences[aisleKey(name)]=value}else if(state.aislePreferences){delete state.aislePreferences[aisleKey(name)];if(!Object.keys(state.aislePreferences).length)delete state.aislePreferences}}
 function aisleGroups(items){return wincoRoute.map(([id,label])=>({id,label,items:items.filter(i=>groceryAisle(i)===id)})).filter(g=>g.items.length)}
 
-function renderGroceries(){const list=aggregate(week()),done=list.filter(marked).length,visible=hideOwned?list.filter(i=>!marked(i)):list;
+function renderGroceries(){const list=shoppingItems(),done=list.filter(marked).length,visible=hideOwned?list.filter(i=>!marked(i)):list;
  const groups=aisleGroups(visible).map(({label:g,items})=>{return items.length?'<section class="surface group"><h3>'+g+' <small>· '+items.length+'</small></h3>'+items.map(i=>'<div class="grocery-row '+(marked(i)?"done":"")+'"><label><input type="checkbox" data-check="'+esc(i.key)+'" '+(marked(i)?"checked":"")+'><span>'+esc(i.name)+'<small style="display:block">'+(i.custom?"Custom item":esc([...i.meals].join(", "))+(i.adjusted?" · adjusted":""))+'</small></span><span class="quantity">'+(i.custom?esc(i.amount):unitText(i.qty,i.unit))+'</span></label>'+'<button class="mini" data-edit-grocery="'+esc(i.key)+'" aria-label="Edit '+esc(i.name)+'">Edit</button>'+(i.custom?'<button class="mini" data-remove-custom="'+esc(i.uid)+'" aria-label="Remove custom item">×</button>':"")+'</div>').join("")+'</section>':""}).join("");
- $content.innerHTML=weekbar()+'<div class="grocery-layout"><div><div class="section-head"><h2>WinCo shopping checklist</h2><label class="row"><input id="hideOwned" type="checkbox" '+(hideOwned?"checked":"")+'> Hide checked</label></div>'+(groups||'<div class="empty">'+(list.length?"Everything is checked!":"Add meals or custom items to start your list.")+'</div>')+'</div><aside><section class="surface"><h3>Shopping progress</h3><div class="checked-count">'+done+' / '+list.length+'</div><div class="progress"><i style="width:'+(list.length?done/list.length*100:0)+'%"></i></div><p class="muted">'+(list.length-done)+' items remaining. Check off items you already have or have purchased.</p><button class="primary full" data-copy style="margin-top:14px">Copy remaining list</button><button class="full" data-clearchecks style="margin-top:8px">Clear all checks</button></section><section class="surface"><h3>Add something extra</h3><form id="customForm" class="add-form"><input name="name" required maxlength="100" placeholder="Item, e.g. paper towels" aria-label="Item name"><input name="amount" maxlength="50" placeholder="Quantity (optional)" aria-label="Quantity"><select name="aisle" aria-label="WinCo aisle">'+aisleOptions("")+'</select><button class="primary">Add grocery item</button></form></section><p class="note">Sorted in your WinCo walking order. Edit an item to correct its aisle; corrections apply to future lists and sync with your household. Unconfirmed locations stay together before bread. Quantities combine across meals.</p></aside></div>'}
+ $content.innerHTML=weekbar()+'<div class="grocery-layout"><div><div class="section-head"><h2>WinCo shopping checklist</h2><label class="row"><input id="hideOwned" type="checkbox" '+(hideOwned?"checked":"")+'> Hide checked</label></div>'+(groups||'<div class="empty">'+(list.length?"Everything is checked!":aggregate(week()).length?"Your planned ingredients are already on hand.":"Add meals or custom items to start your list.")+'</div>')+'</div><aside><section class="surface"><h3>Shopping progress</h3><div class="checked-count">'+done+' / '+list.length+'</div><div class="progress"><i style="width:'+(list.length?done/list.length*100:0)+'%"></i></div><p class="muted">'+(list.length-done)+' items remaining. Check off items you already have or have purchased.</p><button class="primary full" data-copy style="margin-top:14px">Copy remaining list</button><button class="full" data-clearchecks style="margin-top:8px">Clear all checks</button></section><section class="surface"><h3>Add something extra</h3><form id="customForm" class="add-form"><input name="name" required maxlength="100" placeholder="Item, e.g. paper towels" aria-label="Item name"><input name="amount" maxlength="50" placeholder="Quantity (optional)" aria-label="Quantity"><select name="aisle" aria-label="WinCo aisle">'+aisleOptions("")+'</select><button class="primary">Add grocery item</button></form></section>'+renderWeekSeasonings()+renderPantry()+'<p class="note">Sorted in your WinCo walking order. Edit an item to correct its aisle; corrections apply to future lists and sync with your household. Unconfirmed locations stay together before bread. Quantities combine across meals.</p></aside></div>'}
 
 const units=["each","tsp","tbsp","cup","oz","lb","cloves","box","can","bag","bunch","pack","g","kg","ml","L","fl oz","slice","pinch"];
 function unitOptions(selected){if(selected==="cups")selected="cup";return options(units.includes(selected)?units:[...units,selected],selected)}
@@ -167,18 +213,18 @@ function saveRecipe(form){let f=new FormData(form),name=String(f.get("recipeName
 }
 let groceryEditKey=null;
 function openGroceryEditor(key){let i=aggregate(week()).find(x=>x.key===key);if(!i)return;groceryEditKey=key;
- showDialog('<form id="groceryEditor"><div class="dialog-body"><div class="dialog-top"><h2>Edit grocery item</h2><button type="button" data-close aria-label="Close">×</button></div>'+(i.custom?'<div class="editor-meta"><label class="wide">Item<input required name="name" value="'+esc(i.name)+'" maxlength="100"></label><label class="wide">Quantity<input name="amount" maxlength="50" value="'+esc(i.amount)+'"></label><input type="hidden" name="department" value="'+esc(i.department)+'"></div>':'<h3>'+esc(i.name)+'</h3><p class="note">Adjust how much to buy for this week, without changing the recipes.</p><div class="editor-meta"><label>Quantity<input required name="qty" type="text" inputmode="decimal" value="'+esc(qty(i.qty).replaceAll(",",""))+'"></label><label>Unit<select name="unit">'+unitOptions(i.unit)+'</select></label></div>'+(i.adjusted?'<button type="button" data-reset-grocery style="margin-top:12px">Restore recipe amount</button>':'')+'<p id="editorError" role="alert" class="form-error"></p>')+'<div class="editor-meta"><label class="wide">WinCo aisle<select name="aisle">'+aisleOptions(i.name,i.department)+'</select></label></div></div><div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save changes</button></div></form>')
+ showDialog('<form id="groceryEditor"><div class="dialog-body"><div class="dialog-top"><h2>Edit grocery item</h2><button type="button" data-close aria-label="Close">×</button></div>'+(i.custom?'<div class="editor-meta"><label class="wide">Item<input required name="name" value="'+esc(i.name)+'" maxlength="100"></label><label class="wide">Quantity<input name="amount" maxlength="50" value="'+esc(i.amount)+'"></label><input type="hidden" name="department" value="'+esc(i.department)+'"></div>':'<h3>'+esc(i.name)+'</h3><p class="note">Adjust how much to buy for this week, without changing the recipes.</p><div class="editor-meta"><label>Quantity<input required name="qty" type="text" inputmode="decimal" value="'+esc(qty(i.qty).replaceAll(",",""))+'"></label><label>Unit<select name="unit">'+unitOptions(i.unit)+'</select></label></div>'+(i.adjusted?'<button type="button" data-reset-grocery style="margin-top:12px">Restore recipe amount</button>':'')+'<p id="editorError" role="alert" class="form-error"></p>')+'<div class="editor-meta"><label class="wide">WinCo aisle<select name="aisle">'+aisleOptions(i.name,i.department)+'</select></label></div>'+(!i.custom?'<label class="row" style="margin-top:16px;align-items:flex-start"><input type="checkbox" name="alwaysOnHand" '+(isStaple(i)?"checked":"")+'><span>Always have on hand<small style="display:block">Skip this ingredient on all shopping lists, but keep it in your recipes.</small></span></label>':'')+'</div><div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save changes</button></div></form>')
 }
 function saveGrocery(form){let i=aggregate(week()).find(x=>x.key===groceryEditKey);if(!i)return;let f=new FormData(form);
  let changed=false,newName=i.name;
  if(i.custom){let c=week().custom.find(x=>x.uid===i.uid);newName=String(f.get("name")).trim();if(!newName)return;const amount=String(f.get("amount")).trim();changed=c.name!==newName||c.amount!==amount||c.department!==f.get("department");c.name=newName;c.amount=amount;c.department=f.get("department")}
  else {let amount=parseQuantity(f.get("qty")),unit=f.get("unit");if(!Number.isFinite(amount)||amount<=0||amount>100000){$("editorError").textContent="Enter a positive quantity.";return}const displayed=parseQuantity(qty(i.qty).replaceAll(",",""));if(amount!==displayed||unit!==(i.unit==="cups"?"cup":i.unit)){week().overrides[i.key]={base:i.baseSignature,qty:amount,unit};changed=true}}
- if(f.has("aisle"))setAisle(newName,f.get("aisle"));if(changed)delete week().checks[i.key];$("recipeDialog").close();render();toast("Grocery item updated")
+ if(f.has("aisle"))setAisle(newName,f.get("aisle"));if(!i.custom&&f.has("alwaysOnHand")!==isStaple(i))setStaple(newName,f.has("alwaysOnHand"));if(changed)delete week().checks[i.key];$("recipeDialog").close();render();toast("Grocery item updated")
 }
 
 
 let pendingBackup=null,backupMessage="";
-function summaryOf(data){let weeks=Object.values(data.weeks);return {recipes:Object.keys(data.recipeEdits||{}).length,weeks:weeks.length,meals:weeks.reduce((n,w)=>n+w.meals.length,0),favorites:data.favorites.length,items:weeks.reduce((n,w)=>n+w.custom.length,0)}}
+function summaryOf(data){let weeks=Object.values(data.weeks);return {recipes:Object.keys(data.recipeEdits||{}).length,weeks:weeks.length,meals:weeks.reduce((n,w)=>n+w.meals.length,0),favorites:data.favorites.length,items:weeks.reduce((n,w)=>n+w.custom.length,0),staples:Object.keys(data.pantryStaples||{}).length}}
 function makeBackup(data=state){return JSON.stringify({format:"MealBoard backup",version:1,exportedAt:new Date().toISOString(),data},null,2)}
 function downloadBackup(data=state){let a=document.createElement("a"),url=URL.createObjectURL(new Blob([makeBackup(data)],{type:"application/json"}));a.href=url;a.download="MealBoard-backup-"+dateKey(new Date())+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("Backup downloaded")}
 function validBackup(raw){
@@ -195,6 +241,7 @@ function validBackup(raw){
  if(!record(raw)||raw.format!=="MealBoard backup"||raw.version!==1||!record(raw.data))fail();
  const d=raw.data, edits=d.recipeEdits??{};
  if(!date(d.week)||!record(d.weeks)||!Array.isArray(d.favorites)||!record(edits))fail();
+ if(d.pantryStaples!==undefined&&(!record(d.pantryStaples)||!Object.entries(d.pantryStaples).every(([k,v])=>safeKey(k)&&text(v,100)&&v.trim()&&k===stapleKey(v))))fail();
  if(d.aislePreferences!==undefined&&(!record(d.aislePreferences)||!Object.entries(d.aislePreferences).every(([k,v])=>safeKey(k)&&k.startsWith("item:")&&wincoIds.has(v))))fail();
  const ids=new Set(originalRecipes.map(r=>r.id));let last=builtinCount-1;
  for(const [k,r] of Object.entries(edits).sort((a,b)=>Number(a[0])-Number(b[0]))){
@@ -205,6 +252,7 @@ function validBackup(raw){
  if(!d.favorites.every(id=>ids.has(id)))fail();
  for(const [k,w] of Object.entries(d.weeks)){
   if(!date(k)||!record(w)||!Array.isArray(w.meals)||!Array.isArray(w.custom)||!record(w.checks)||!record(w.overrides??{}))fail();
+  if(w.seasoningStatus!==undefined&&(!record(w.seasoningStatus)||!Object.entries(w.seasoningStatus).every(([key,v])=>safeKey(key)&&key.startsWith("item:")&&typeof v==="boolean")))fail();
   const seen=new Set();
   for(const m of w.meals){if(!record(m)||!validUid(m.uid)||seen.has(m.uid)||!ids.has(m.id)||!integer(m.day,0,6)||!integer(m.servings,1,12))fail();seen.add(m.uid)}
   for(const c of w.custom){if(!record(c)||!validUid(c.uid)||seen.has(c.uid)||!text(c.name,100)||!c.name.trim()||!text(c.amount,50)||!departments.includes(c.department))fail();seen.add(c.uid)}
@@ -222,8 +270,8 @@ function restoreBackup(data){
 }
 function renderBackup(){
  const a=summaryOf(state),b=pendingBackup?summaryOf(pendingBackup):null;
- function counts(x){return '<div class="backup-counts">'+[[x.recipes,"Edited / custom recipes"],[x.weeks,"Saved weeks"],[x.meals,"Planned meals"],[x.favorites,"Favorites"],[x.items,"Custom grocery items"]].map(([n,l])=>'<div><strong>'+n+'</strong><small>'+l+'</small></div>').join("")+'</div>'}
- $content.innerHTML='<section class="surface backup-panel"><h2>Download a backup</h2><p class="note">Keep a copy of your recipes, meal plans, grocery quantities and checkmarks. The backup is a JSON file saved on your device, not uploaded to a server.</p>'+counts(a)+'<button class="primary" data-download-backup>Download backup</button></section><section class="surface backup-panel"><h2>Restore from backup</h2><p class="note">Choose a MealBoard backup file to transfer your saved data to this browser or recover it later. Restoring replaces your current saved data; it does not merge two lists.</p><label class="backup-file">Choose backup file<input id="backupFile" type="file" accept=".json,application/json"></label><p id="backupMessage" role="status" class="note">'+esc(backupMessage)+'</p>'+(b?'<div class="backup-preview"><h3>Ready to restore</h3>'+counts(b)+'<p class="note">Download your current backup first if you want to keep these changes.</p><div class="row" style="margin-top:12px"><button data-cancel-backup>Cancel</button><button class="primary" data-restore-backup>Restore and replace current data</button></div></div>':'')+'</section>'
+ function counts(x){return '<div class="backup-counts">'+[[x.recipes,"Edited / custom recipes"],[x.weeks,"Saved weeks"],[x.meals,"Planned meals"],[x.favorites,"Favorites"],[x.items,"Custom grocery items"],[x.staples,"Pantry staples"]].map(([n,l])=>'<div><strong>'+n+'</strong><small>'+l+'</small></div>').join("")+'</div>'}
+ $content.innerHTML='<section class="surface backup-panel"><h2>Download a backup</h2><p class="note">Keep a copy of your recipes, meal plans, grocery quantities, checkmarks, weekly seasoning choices and pantry staples. The backup is a JSON file saved on your device, not uploaded to a server.</p>'+counts(a)+'<button class="primary" data-download-backup>Download backup</button></section><section class="surface backup-panel"><h2>Restore from backup</h2><p class="note">Choose a MealBoard backup file to transfer your saved data to this browser or recover it later. Restoring replaces your current saved data; it does not merge two lists.</p><label class="backup-file">Choose backup file<input id="backupFile" type="file" accept=".json,application/json"></label><p id="backupMessage" role="status" class="note">'+esc(backupMessage)+'</p>'+(b?'<div class="backup-preview"><h3>Ready to restore</h3>'+counts(b)+'<p class="note">Download your current backup first if you want to keep these changes.</p><div class="row" style="margin-top:12px"><button data-cancel-backup>Cancel</button><button class="primary" data-restore-backup>Restore and replace current data</button></div></div>':'')+'</section>'
 }
 async function chooseBackup(file){
  pendingBackup=null;
@@ -234,11 +282,27 @@ async function chooseBackup(file){
 }
 
 let dialogRecipe=null;
-function openRecipe(id,day){let r=recipes[id];if(!r)return;dialogRecipe=id;let n=2;let d=day??(week().meals.length?days.findIndex((_,i)=>!week().meals.some(m=>m.day===i)):0);if(d<0)d=0;
- $("recipeDialog").innerHTML='<div class="dialog-body"><div class="dialog-top"><small>'+esc(r.cuisine)+' · '+r.minutes+' min · '+esc(r.difficulty)+'</small><div class="row"><button class="mini" data-edit-recipe="'+r.id+'">Edit recipe</button><button data-close aria-label="Close">×</button></div></div>'+img(id,"dialog-img")+'<h2 style="margin:14px 0">'+esc(r.name)+'</h2><div class="row"><h3 class="grow">Ingredients</h3><label>Servings <input id="dialogServings" type="number" min="1" max="12" value="'+n+'"></label></div><div id="recipeIngredients"></div><h3 style="margin:20px 0 8px">Cooking instructions</h3><ol>'+r.steps.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ol><p class="note">Adjust seasoning and cooking time as needed. Ingredient quantities are approximate.</p></div><div class="dialog-foot"><select id="dialogDay" aria-label="Day">'+days.map((day,i)=>'<option value="'+i+'" '+(d===i?"selected":"")+'>'+day+' — '+pretty(addDays(state.week,i))+'</option>').join("")+'</select><button class="primary" data-confirm-add>+ Add to plan</button></div>';updateIngredients();$("recipeDialog").showModal()}
-function updateIngredients(){let n=servingNumber($("dialogServings").value);$("recipeIngredients").innerHTML=recipes[dialogRecipe].ingredients.map(i=>'<div class="ingredient-line"><span>'+esc(i.name)+'<small style="display:block">'+esc(aisleLabel(groceryAisle(i)))+'</small></span><span>'+unitText(i.qty*n/recipes[dialogRecipe].servings,i.unit)+'</span></div>').join("")}
+function openRecipe(id,day,servings=2){let r=recipes[id];if(!r)return;dialogRecipe=id;let n=servingNumber(servings);let d=day??(week().meals.length?days.findIndex((_,i)=>!week().meals.some(m=>m.day===i)):0);if(d<0)d=0;
+ $("recipeDialog").innerHTML='<div class="dialog-body"><div class="dialog-top"><small>'+esc(r.cuisine)+' · '+r.minutes+' min · '+esc(r.difficulty)+'</small><div class="row"><button class="mini" data-edit-recipe="'+r.id+'">Edit recipe</button><button data-close aria-label="Close">×</button></div></div>'+img(id,"dialog-img")+'<h2 style="margin:14px 0">'+esc(r.name)+'</h2><div class="row"><h3 class="grow">Ingredients</h3><label>Servings <input id="dialogServings" type="number" min="1" max="12" value="'+n+'"></label></div><div id="recipeIngredients"></div><h3 style="margin:20px 0 8px">Cooking instructions</h3><ol>'+r.steps.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ol><p class="note">Adjust seasoning and cooking time as needed. Ingredient quantities are approximate.</p></div><div class="dialog-foot"><select id="dialogDay" aria-label="Day">'+days.map((day,i)=>'<option value="'+i+'" '+(d===i?"selected":"")+'>'+day+' — '+pretty(addDays(state.week,i))+'</option>').join("")+'</select><button class="primary" data-confirm-add>+ Add to plan</button></div>';updateIngredients();if(!$("recipeDialog").open)$("recipeDialog").showModal();$("recipeDialog").scrollTop=0}
+let pendingSeasoningPlan=null;
+function reviewSeasonings(id,day,servings){
+ const r=recipes[id],items=recipeSeasonings(r),w=week();
+ if(!items.length){$("recipeDialog").close();addMeal(id,day,servings);return}
+ pendingSeasoningPlan={id,day,servings:servingNumber(servings),week:state.week,keys:items.map(i=>stapleKey(i.name))};
+ showDialog('<div class="dialog-body"><div class="dialog-top"><h2>What do you already have?</h2><button data-close aria-label="Close">×</button></div><p class="note">'+esc(r.name)+' · '+days[day]+' · '+servingNumber(servings)+' servings</p><p style="margin:14px 0">Uncheck any seasoning or pantry staple you need to buy. Checked items stay in your recipe, but will be skipped on this week’s grocery list.</p><div id="seasoningChecks">'+items.map(i=>{const k=stapleKey(i.name),checked=Object.hasOwn(w.seasoningStatus||{},k)?w.seasoningStatus[k]:true;return '<label class="grocery-row" style="cursor:pointer;justify-content:flex-start;gap:12px"><input type="checkbox" data-seasoning-choice="'+esc(k)+'" '+(checked?"checked":"")+'><span class="grow">'+esc(i.name)+'</span><span class="quantity">'+unitText(i.qty*servingNumber(servings)/r.servings,i.unit)+'</span></label>'}).join("")+'</div><p class="note">These choices apply to all meals this week. You can change them from Groceries.</p></div><div class="dialog-foot"><button data-seasoning-back>Back</button><button class="primary" data-seasoning-confirm>Add meal to plan</button></div>');
+}
+function confirmSeasonings(){
+ const p=pendingSeasoningPlan;if(!p||p.week!==state.week)return;
+ const r=recipes[p.id];if(!r)return;
+ const current=new Map(recipeSeasonings(r).map(i=>[stapleKey(i.name),i]));
+ const choices=[...$("seasoningChecks").querySelectorAll("input[data-seasoning-choice]")];
+ for(const c of choices){const i=current.get(c.dataset.seasoningChoice);if(i&&p.keys.includes(c.dataset.seasoningChoice))setWeeklyOwned(i.name,c.checked)}
+ pendingSeasoningPlan=null;$("recipeDialog").close();addMeal(p.id,p.day,p.servings);
+}
+function updateIngredients(){let n=servingNumber($("dialogServings").value);$("recipeIngredients").innerHTML=recipes[dialogRecipe].ingredients.map(i=>'<div class="ingredient-line"><span>'+esc(i.name)+'<small style="display:block">'+esc(aisleLabel(groceryAisle(i)))+(weekOwned(i)?" · On hand":"")+'</small></span><span>'+unitText(i.qty*n/recipes[dialogRecipe].servings,i.unit)+'</span></div>').join("")}
 function dayPicker(day){$("recipeDialog").innerHTML='<div class="dialog-body"><div class="dialog-top"><h2>Add to '+days[day]+'</h2><button data-close aria-label="Close">×</button></div><label>Recipe<select id="dayRecipe" class="full">'+recipes.map(r=>'<option value="'+r.id+'">'+esc(r.name)+'</option>').join("")+'</select></label><button class="primary full" data-pick-day="'+day+'" style="margin-top:16px">Choose recipe</button></div>';$("recipeDialog").showModal()}
 document.addEventListener("click",async e=>{let b=e.target.closest("button");if(!b)return;let d=b.dataset;
+ if(d.removeStaple!==undefined){const name=state.pantryStaples?.[d.removeStaple];if(name){setStaple(name,false);render();toast(name+" will be included when needed")}return}
  if(d.downloadBackup!==undefined){downloadBackup();return}
  if(d.cancelBackup!==undefined){pendingBackup=null;backupMessage="Restore cancelled. Your data was not changed.";renderBackup();return}
  if(d.restoreBackup!==undefined){if(!pendingBackup)return;try{restoreBackup(pendingBackup)}catch(e){backupMessage="Restore failed. Your existing data has not been replaced; browser storage may be full or unavailable.";renderBackup()}return}
@@ -252,21 +316,25 @@ document.addEventListener("click",async e=>{let b=e.target.closest("button");if(
  if(b.id==="topList"){go("groceries");return}
  if(d.favorite!==undefined){let id=+d.favorite;state.favorites=state.favorites.includes(id)?state.favorites.filter(x=>x!==id):[...state.favorites,id];save();renderCards();return}
  if(d.recipe!==undefined||d.add!==undefined){openRecipe(+(d.recipe??d.add));return}
- if(d.close!==undefined){$("recipeDialog").close();return}
- if(d.confirmAdd!==undefined){let day=+$("dialogDay").value,n=$("dialogServings").value;$("recipeDialog").close();addMeal(dialogRecipe,day,n);return}
+ if(d.close!==undefined){pendingSeasoningPlan=null;$("recipeDialog").close();return}
+ if(d.confirmAdd!==undefined){reviewSeasonings(dialogRecipe,+$("dialogDay").value,$("dialogServings").value);return}
+ if(d.seasoningConfirm!==undefined){confirmSeasonings();return}
+ if(d.seasoningBack!==undefined){const p=pendingSeasoningPlan;pendingSeasoningPlan=null;if(p)openRecipe(p.id,p.day,p.servings);return}
+ if(d.weekSeasoning!==undefined){const i=aggregate(week()).find(i=>!i.custom&&stapleKey(i.name)===d.weekSeasoning);if(i){setWeeklyOwned(i.name,!weekOwned(i));render();toast("Seasoning availability updated")}return}
  if(d.day!==undefined){dayPicker(+d.day);return}
  if(d.pickDay!==undefined){let id=+$("dayRecipe").value;$("recipeDialog").close();openRecipe(id,+d.pickDay);return}
  if(d.week!==undefined){state.week=d.week==="today"?currentWeek():addDays(state.week,+d.week);render();return}
  if(d.remove!==undefined){week().meals=week().meals.filter(m=>m.uid!==d.remove);render();toast("Meal removed");return}
  if(d.removeCustom!==undefined){week().custom=week().custom.filter(c=>c.uid!==d.removeCustom);delete week().checks[d.removeCustom];render();return}
  if(d.clearchecks!==undefined){week().checks={};render();toast("Checklist reset");return}
- if(d.copy!==undefined){let list=aggregate(week()).filter(i=>!marked(i));let result="MealBoard shopping list — "+weekLabel(state.week)+"\n"+aisleGroups(list).map(({label:g,items:rows})=>{return rows.length?"\n"+g+"\n"+rows.map(i=>"- "+i.name+" — "+(i.custom?i.amount:unitText(i.qty,i.unit))).join("\n"):""}).join("\n");try{await navigator.clipboard.writeText(result);toast("Shopping list copied")}catch{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([result],{type:"text/plain"}));a.download="mealboard-groceries.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast("Shopping list downloaded")}return}
+ if(d.copy!==undefined){let list=shoppingItems().filter(i=>!marked(i));let result="MealBoard shopping list — "+weekLabel(state.week)+"\n"+aisleGroups(list).map(({label:g,items:rows})=>{return rows.length?"\n"+g+"\n"+rows.map(i=>"- "+i.name+" — "+(i.custom?i.amount:unitText(i.qty,i.unit))).join("\n"):""}).join("\n");try{await navigator.clipboard.writeText(result);toast("Shopping list copied")}catch{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([result],{type:"text/plain"}));a.download="mealboard-groceries.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast("Shopping list downloaded")}return}
 });
 document.addEventListener("input",e=>{let id=e.target.id;if(id==="search"){filter.search=e.target.value;renderCards()}if(id==="dialogServings")updateIngredients()});
 document.addEventListener("change",e=>{let el=e.target;if(el.id==="backupFile"){chooseBackup(el.files[0]);return}if(["protein","cuisine","time"].includes(el.id)){filter[el.id]=el.value;renderCards();return}if(el.dataset.servings){let m=week().meals.find(m=>m.uid===el.dataset.servings);if(m){m.servings=servingNumber(el.value);el.value=m.servings;save();updateTop()}return}if(el.dataset.check!==undefined){let i=aggregate(week()).find(x=>x.key===el.dataset.check);if(i){if(el.checked)week().checks[i.key]=i.signature;else delete week().checks[i.key];render()}return}if(el.id==="hideOwned"){hideOwned=el.checked;renderGroceries()}});
 document.addEventListener("submit",e=>{
  if(e.target.id==="recipeEditor"){e.preventDefault();saveRecipe(e.target);return}
  if(e.target.id==="groceryEditor"){e.preventDefault();saveGrocery(e.target);return}
+ if(e.target.id==="pantryForm"){e.preventDefault();let name=String(new FormData(e.target).get("name")).trim();if(setStaple(name,true)){render();toast(name+" saved as a pantry staple")}return}
  if(e.target.id!=="customForm")return;e.preventDefault();let f=new FormData(e.target),name=String(f.get("name")).trim();if(!name)return;week().custom.push({uid:uid(),name,amount:String(f.get("amount")).trim(),department:legacyDepartment(f.get("aisle")||guessAisle({name,department:"Other"}))});if(f.get("aisle"))setAisle(name,f.get("aisle"));render();toast("Grocery item added")});
 $("recipeDialog").addEventListener("click",e=>{if(e.target===$("recipeDialog"))$("recipeDialog").close()});
 // A household code grants access to the one shared meal board. Only the publishable key is embedded.
@@ -277,11 +345,11 @@ let household=null, syncBusy=false, syncConflict=null, syncMessage="Not connecte
 try{let x=JSON.parse(localStorage.getItem(SYNC_STORAGE)||"null");if(x&&/^[a-f0-9]{64}$/.test(x.code)&&Number.isInteger(x.rev)&&typeof x.base==="string")household=x}catch{}
 function stable(value){if(Array.isArray(value))return "["+value.map(stable).join(",")+"]";if(value&&typeof value==="object")return "{"+Object.keys(value).sort().map(k=>JSON.stringify(k)+":"+stable(value[k])).join(",")+"}";return JSON.stringify(value)}
 function syncSnapshot(data=state){
- const weeks={};for(const [k,w] of Object.entries(data.weeks)){const clean={meals:w.meals,custom:w.custom,checks:w.checks,overrides:w.overrides||{}};if(clean.meals.length||clean.custom.length||Object.keys(clean.checks).length||Object.keys(clean.overrides).length)weeks[k]=clean}
- return JSON.parse(JSON.stringify({week:"2000-01-03",weeks,favorites:data.favorites,recipeEdits:data.recipeEdits||{},...(Object.keys(data.aislePreferences||{}).length?{aislePreferences:data.aislePreferences}:{})}))
+ const weeks={};for(const [k,w] of Object.entries(data.weeks)){const clean={meals:w.meals,custom:w.custom,checks:w.checks,overrides:w.overrides||{},...(Object.keys(w.seasoningStatus||{}).length?{seasoningStatus:w.seasoningStatus}:{})};if(clean.meals.length||clean.custom.length||Object.keys(clean.checks).length||Object.keys(clean.overrides).length||Object.keys(clean.seasoningStatus||{}).length)weeks[k]=clean}
+ return JSON.parse(JSON.stringify({week:"2000-01-03",weeks,favorites:data.favorites,recipeEdits:data.recipeEdits||{},...(Object.keys(data.aislePreferences||{}).length?{aislePreferences:data.aislePreferences}:{}),...(Object.keys(data.pantryStaples||{}).length?{pantryStaples:data.pantryStaples}:{})}))
 }
 function syncBase(data){return stable(syncSnapshot(data))}
-function syncEmpty(data){const s=syncSnapshot(data);return !Object.keys(s.weeks).length&&!s.favorites.length&&!Object.keys(s.recipeEdits).length&&!Object.keys(s.aislePreferences||{}).length}
+function syncEmpty(data){const s=syncSnapshot(data);return !Object.keys(s.weeks).length&&!s.favorites.length&&!Object.keys(s.recipeEdits).length&&!Object.keys(s.aislePreferences||{}).length&&!Object.keys(s.pantryStaples||{}).length}
 function saveHousehold(){if(household)localStorage.setItem(SYNC_STORAGE,JSON.stringify(household));else localStorage.removeItem(SYNC_STORAGE)}
 function syncStatus(message){syncMessage=message;const status=$("householdStatus");if(status)status.textContent=message;let node=$("saveStatus");if(node&&household)node.textContent=message;}
 function queueSync(){if(!household)return;if(syncBase(state)!==household.base){syncStatus(syncConflict?"Sync paused — resolve changes":"Saved locally · syncing…");clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncTick(true),450)}else syncStatus(syncMessage)}
