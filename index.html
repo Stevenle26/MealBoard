@@ -83,9 +83,70 @@ function renderCards(){let q=filter.search.toLowerCase().trim();let results=reci
 function weekbar(){return '<div class="weekbar"><div><h3>'+weekLabel(state.week)+'</h3><small>'+week().meals.length+' meals planned</small></div><div class="controls"><button data-week="-7" aria-label="Previous week">‹</button><button data-week="today">This week</button><button data-week="7" aria-label="Next week">›</button></div></div>'}
 function renderPlanner(){$content.innerHTML=weekbar()+'<div class="section-head"><h2>Dinner plan</h2><div class="row"><button data-nav="discover">Browse recipes</button><button class="primary" data-nav="groceries">Shop this plan</button></div></div><div class="weekgrid">'+days.map((day,i)=>'<article class="card day"><div class="dayheader"><div><h3>'+day+'</h3><small>'+pretty(addDays(state.week,i))+'</small></div><button class="mini" data-day="'+i+'">+ Meal</button></div>'+ (week().meals.filter(m=>m.day===i).map(m=>'<div class="mealrow">'+img(m.id)+'<div class="mealtext"><button class="mini" data-recipe="'+m.id+'">'+esc(recipes[m.id].name)+'</button><small style="display:block">Servings</small></div><input data-servings="'+m.uid+'" type="number" min="1" max="12" value="'+m.servings+'" aria-label="Servings for '+esc(recipes[m.id].name)+'"><button class="mini" data-remove="'+m.uid+'" aria-label="Remove meal">×</button></div>').join("")||'<div class="empty">No meal planned</div>')+'</article>').join("")+'</div>'}
 const departments=["Produce","Meat & seafood","Dairy & eggs","Bakery","Pantry","Frozen","Household","Other"];
+
+// WinCo route, based on Steven's photos and walking order. Locations are display-only;
+// the existing ingredient departments, quantities and checkbox keys remain unchanged.
+const wincoRoute=[
+ ["entrance","Entrance — shredded cheese & bacon"],
+ ["produce","Produce — fruits & vegetables"],
+ ["1A","Aisle 1A — chips & candy"],
+ ["2A","Aisle 2A — cookies & crackers"],
+ ["3A","Aisle 3A — promotional items"],
+ ["4A","Aisle 4A — health & personal care"],
+ ["5A","Aisle 5A — canned produce, juices & condiments"],
+ ["6A","Aisle 6A — Asian & Hispanic foods, soup & tortillas"],
+ ["7A","Aisle 7A — pasta, rice, beans & canned meals"],
+ ["8A","Aisle 8A — baking, oils & spices"],
+ ["9A","Aisle 9A — cereal, coffee & tea"],
+ ["10A","Aisle 10A — meat, poultry & deli"],
+ ["13B","Aisle 13B — dairy, eggs & chilled juice"],
+ ["12B","Aisle 12B — frozen pizza, fruit & breakfast"],
+ ["11B","Aisle 11B — frozen dinners & vegetables"],
+ ["9B","Aisle 9B — pet supplies"],
+ ["8B","Aisle 8B — baby, household & office supplies"],
+ ["unknown","Location not confirmed"],
+ ["bread","Checkout — bread & buns"]
+];
+const wincoIds=new Set(wincoRoute.map(([id])=>id));
+function aisleKey(name){return "item:"+String(name).toLowerCase().trim().replace(/\s+/g," ")}
+function guessAisle(i){
+ const n=String(i.name).toLowerCase().replace(/[-–]/g," ");
+ const has=re=>re.test(n), d=i.department;
+ // Specific products take priority over generic department labels.
+ if(has(/\b(dog food|cat food|pet (food|snacks?|treats?|supplies)|dog treats?|cat treats?|cat litter|bird seed)\b/))return "9B";
+ if(has(/\b(baby food|diapers?|baby wipes?|toys?|office supplies|books?|magazines?|garden supplies|hardware|light bulbs?|batteries|pens?|pencils?)\b/))return "8B";
+ if(has(/\b(toothpaste|toothbrush|dental floss|mouthwash|vitamins?|cough drops?|cold medicine|tampons?|pads|cosmetics|makeup)\b/))return "4A";
+ if(d==="Frozen"||has(/\bfrozen\b/)){
+  if(has(/\b(pizza|fruit|berries|strawberries|blueberries|raspberries|desserts?|waffles?|hash browns?|juice|bread|rolls?|ice cream|pancakes?)\b/))return "12B";
+  if(has(/\b(vegetables?|veg|peas|carrots|broccoli|corn|stir fry|dinners?|meals?|corn dogs?|dumplings?|edamame)\b/))return "11B";
+  return "unknown";
+ }
+ if(has(/\b(bacon|shredded cheese|shredded mozzarella|shredded cheddar)\b/)||/^(mozzarella|cheddar|mexican cheese blend)$/.test(n))return "entrance";
+ if(!has(/\b(tortilla chips|chips)\b/)&&has(/\b(tortillas?|salsa|ramen|broth|stock|soup|soy sauce|teriyaki|oyster sauce|fish sauce|hoisin|sriracha|japanese curry|curry roux|hominy|guajillo|enchilada sauce|taco seasoning|panko|rice vinegar|sesame oil|miso|gochujang|nori|kimchi|rice noodles|udon)\b/))return "6A";
+ if(has(/\b(potato chips|tortilla chips|chips|cheetos|doritos|pretzels|candy|gummies|chocolate bars?)\b/)&&!has(/\b(chocolate chips|baking chips)\b/))return "1A";
+ if(has(/\b(cookies?|crackers?|saltines?|grahams?|greeting cards?|candles?|gift wrap|gourmet snacks?)\b/))return "2A";
+ if(has(/\b(promotional|seasonal deal)\b/))return "3A";
+ if(has(/\b(canned (beans?|meat|tuna|chicken|salmon|dinners?)|tuna in (oil|water)|spam)\b/))return "7A";
+ if(has(/\b(canned (vegetables?|fruit|tomatoes|corn|peas|juice)|crushed tomatoes|diced tomatoes|tomato paste|pickles?|relish|ketchup|mustard|mayonnaise|mayo|salad dressing|ranch dressing|bbq sauce|barbecue sauce|boxed juice|bottled juice)\b/))return "5A";
+ if(has(/\b(chilled juice|refrigerated juice|orange juice|apple juice|milk|eggs?|yogurt|pudding|jello|butter|margarine|heavy cream|whipping cream|half and half|sour cream|ricotta|cream cheese|cottage cheese)\b/)&&!has(/\b(peanut butter|almond butter|condensed milk|evaporated milk|canned milk|soy milk|coconut milk|powdered milk|butter beans|coffee creamer)\b/))return "13B";
+ if(d==="Produce"||has(/^(fresh |organic )?(apples?|bananas?|onions?|yellow onions?|red onions?|green onions?|potatoes|potato|spinach|lettuce|carrots?|lemons?|limes?|garlic|ginger|broccoli|cabbage|radishes|cucumbers?|tomatoes|bell peppers?|avocados?|cilantro|parsley|strawberries|blueberries|grapes|oranges|mushrooms?|celery|zucchini|jalapenos?|asparagus)$/))return "produce";
+ if(has(/\b(pasta|ziti|spaghetti|fettuccine|penne|macaroni|linguine|rigatoni|lasagna|rice|beans?|marinara|alfredo sauce|pasta sauce|boxed dinners?|mac and cheese|hamburger helper)\b/))return "7A";
+ if(has(/\b(cake mix|pancake mix|pancake syrup|maple syrup|flour|sugar|marshmallows?|oils?|spices?|salt|black pepper|garlic powder|onion powder|chili powder|paprika|cumin|oregano|seasoning|cornstarch|baking soda|baking powder|yeast|vanilla|cinnamon|honey|peanut butter|almond butter|jam|jelly|canned milk|evaporated milk|condensed milk|soy milk|coconut milk|chocolate chips|kitchenware|measuring cups?)\b/))return "8A";
+ if(has(/\b(cereal|granola|coffee|tea|creamer|breakfast bars?|oats|oatmeal|coffee filters?)\b/))return "9A";
+ if(has(/\b(hot dogs?|lunch meat|deli meat|deli cheese|pepperoni|salami|ham|pork|ground beef|beef|chicken|turkey|steak|sausages?|parmesan|dips?)\b/)&&!has(/\b(hot dog buns?|sandwich bread)\b/))return "10A";
+ if(has(/\b(bread|buns?|bagels?|rolls?|pita|brioche|baguette|english muffins|pizza dough)\b/)&&!has(/\b(breadcrumbs?|bread crumbs|bread flour)\b/))return "bread";
+ if(d==="Dairy & eggs")return "13B";
+ if(d==="Bakery")return "bread";
+ return "unknown";
+}
+function groceryAisle(i){const saved=state.aislePreferences?.[aisleKey(i.name)];return wincoIds.has(saved)?saved:guessAisle(i)}
+function aisleOptions(name){const saved=state.aislePreferences?.[aisleKey(name)]||"";return '<option value="" '+(!saved?'selected':'')+'>Automatic (WinCo route)</option>'+wincoRoute.map(([id,label])=>'<option value="'+id+'" '+(saved===id?'selected':'')+'>'+esc(label)+'</option>').join("")}
+function setAisle(name,value){if(value&&wincoIds.has(value)){state.aislePreferences=state.aislePreferences||{};state.aislePreferences[aisleKey(name)]=value}else if(state.aislePreferences){delete state.aislePreferences[aisleKey(name)];if(!Object.keys(state.aislePreferences).length)delete state.aislePreferences}}
+function aisleGroups(items){return wincoRoute.map(([id,label])=>({id,label,items:items.filter(i=>groceryAisle(i)===id)})).filter(g=>g.items.length)}
+
 function renderGroceries(){const list=aggregate(week()),done=list.filter(marked).length,visible=hideOwned?list.filter(i=>!marked(i)):list;
- const groups=departments.map(g=>{let items=visible.filter(i=>i.department===g);return items.length?'<section class="surface group"><h3>'+g+' <small>· '+items.length+'</small></h3>'+items.map(i=>'<div class="grocery-row '+(marked(i)?"done":"")+'"><label><input type="checkbox" data-check="'+esc(i.key)+'" '+(marked(i)?"checked":"")+'><span>'+esc(i.name)+'<small style="display:block">'+(i.custom?"Custom item":esc([...i.meals].join(", "))+(i.adjusted?" · adjusted":""))+'</small></span><span class="quantity">'+(i.custom?esc(i.amount):unitText(i.qty,i.unit))+'</span></label>'+'<button class="mini" data-edit-grocery="'+esc(i.key)+'" aria-label="Edit '+esc(i.name)+'">Edit</button>'+(i.custom?'<button class="mini" data-remove-custom="'+esc(i.uid)+'" aria-label="Remove custom item">×</button>':"")+'</div>').join("")+'</section>':""}).join("");
- $content.innerHTML=weekbar()+'<div class="grocery-layout"><div><div class="section-head"><h2>Shopping checklist</h2><label class="row"><input id="hideOwned" type="checkbox" '+(hideOwned?"checked":"")+'> Hide checked</label></div>'+(groups||'<div class="empty">'+(list.length?"Everything is checked!":"Add meals or custom items to start your list.")+'</div>')+'</div><aside><section class="surface"><h3>Shopping progress</h3><div class="checked-count">'+done+' / '+list.length+'</div><div class="progress"><i style="width:'+(list.length?done/list.length*100:0)+'%"></i></div><p class="muted">'+(list.length-done)+' items remaining. Check off items you already have or have purchased.</p><button class="primary full" data-copy style="margin-top:14px">Copy remaining list</button><button class="full" data-clearchecks style="margin-top:8px">Clear all checks</button></section><section class="surface"><h3>Add something extra</h3><form id="customForm" class="add-form"><input name="name" required maxlength="100" placeholder="Item, e.g. paper towels" aria-label="Item name"><input name="amount" maxlength="50" placeholder="Quantity (optional)" aria-label="Quantity"><select name="department" aria-label="Department">'+options(departments,"Other")+'</select><button class="primary">Add grocery item</button></form></section><p class="note">Amounts combine across meals. Buy package sizes that cover the listed quantities; no store prices are estimated.</p></aside></div>'}
+ const groups=aisleGroups(visible).map(({label:g,items})=>{return items.length?'<section class="surface group"><h3>'+g+' <small>· '+items.length+'</small></h3>'+items.map(i=>'<div class="grocery-row '+(marked(i)?"done":"")+'"><label><input type="checkbox" data-check="'+esc(i.key)+'" '+(marked(i)?"checked":"")+'><span>'+esc(i.name)+'<small style="display:block">'+(i.custom?"Custom item":esc([...i.meals].join(", "))+(i.adjusted?" · adjusted":""))+'</small></span><span class="quantity">'+(i.custom?esc(i.amount):unitText(i.qty,i.unit))+'</span></label>'+'<button class="mini" data-edit-grocery="'+esc(i.key)+'" aria-label="Edit '+esc(i.name)+'">Edit</button>'+(i.custom?'<button class="mini" data-remove-custom="'+esc(i.uid)+'" aria-label="Remove custom item">×</button>':"")+'</div>').join("")+'</section>':""}).join("");
+ $content.innerHTML=weekbar()+'<div class="grocery-layout"><div><div class="section-head"><h2>WinCo shopping checklist</h2><label class="row"><input id="hideOwned" type="checkbox" '+(hideOwned?"checked":"")+'> Hide checked</label></div>'+(groups||'<div class="empty">'+(list.length?"Everything is checked!":"Add meals or custom items to start your list.")+'</div>')+'</div><aside><section class="surface"><h3>Shopping progress</h3><div class="checked-count">'+done+' / '+list.length+'</div><div class="progress"><i style="width:'+(list.length?done/list.length*100:0)+'%"></i></div><p class="muted">'+(list.length-done)+' items remaining. Check off items you already have or have purchased.</p><button class="primary full" data-copy style="margin-top:14px">Copy remaining list</button><button class="full" data-clearchecks style="margin-top:8px">Clear all checks</button></section><section class="surface"><h3>Add something extra</h3><form id="customForm" class="add-form"><input name="name" required maxlength="100" placeholder="Item, e.g. paper towels" aria-label="Item name"><input name="amount" maxlength="50" placeholder="Quantity (optional)" aria-label="Quantity"><select name="department" aria-label="Department">'+options(departments,"Other")+'</select><select name="aisle" aria-label="WinCo aisle">'+aisleOptions("")+'</select><button class="primary">Add grocery item</button></form></section><p class="note">Sorted in your WinCo walking order. Edit an item to correct its aisle; corrections apply to future lists and sync with your household. Unconfirmed locations stay together before bread. Quantities combine across meals.</p></aside></div>'}
 
 const units=["each","tsp","tbsp","cup","oz","lb","cloves","box","can","bag","bunch","pack","g","kg","ml","L","fl oz","slice","pinch"];
 function unitOptions(selected){if(selected==="cups")selected="cup";return options(units.includes(selected)?units:[...units,selected],selected)}
@@ -104,12 +165,13 @@ function saveRecipe(form){let f=new FormData(form),name=String(f.get("recipeName
 }
 let groceryEditKey=null;
 function openGroceryEditor(key){let i=aggregate(week()).find(x=>x.key===key);if(!i)return;groceryEditKey=key;
- showDialog('<form id="groceryEditor"><div class="dialog-body"><div class="dialog-top"><h2>Edit grocery item</h2><button type="button" data-close aria-label="Close">×</button></div>'+(i.custom?'<div class="editor-meta"><label class="wide">Item<input required name="name" value="'+esc(i.name)+'" maxlength="100"></label><label class="wide">Quantity<input name="amount" maxlength="50" value="'+esc(i.amount)+'"></label><label class="wide">Department<select name="department">'+options(departments,i.department)+'</select></label></div>':'<h3>'+esc(i.name)+'</h3><p class="note">Adjust how much to buy for this week, without changing the recipes.</p><div class="editor-meta"><label>Quantity<input required name="qty" type="text" inputmode="decimal" value="'+esc(qty(i.qty).replaceAll(",",""))+'"></label><label>Unit<select name="unit">'+unitOptions(i.unit)+'</select></label></div>'+(i.adjusted?'<button type="button" data-reset-grocery style="margin-top:12px">Restore recipe amount</button>':'')+'<p id="editorError" role="alert" class="form-error"></p>')+'</div><div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save amount</button></div></form>')
+ showDialog('<form id="groceryEditor"><div class="dialog-body"><div class="dialog-top"><h2>Edit grocery item</h2><button type="button" data-close aria-label="Close">×</button></div>'+(i.custom?'<div class="editor-meta"><label class="wide">Item<input required name="name" value="'+esc(i.name)+'" maxlength="100"></label><label class="wide">Quantity<input name="amount" maxlength="50" value="'+esc(i.amount)+'"></label><label class="wide">Department<select name="department">'+options(departments,i.department)+'</select></label></div>':'<h3>'+esc(i.name)+'</h3><p class="note">Adjust how much to buy for this week, without changing the recipes.</p><div class="editor-meta"><label>Quantity<input required name="qty" type="text" inputmode="decimal" value="'+esc(qty(i.qty).replaceAll(",",""))+'"></label><label>Unit<select name="unit">'+unitOptions(i.unit)+'</select></label></div>'+(i.adjusted?'<button type="button" data-reset-grocery style="margin-top:12px">Restore recipe amount</button>':'')+'<p id="editorError" role="alert" class="form-error"></p>')+'<div class="editor-meta"><label class="wide">WinCo shopping location<select name="aisle">'+aisleOptions(i.name)+'</select></label></div></div><div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save changes</button></div></form>')
 }
 function saveGrocery(form){let i=aggregate(week()).find(x=>x.key===groceryEditKey);if(!i)return;let f=new FormData(form);
- if(i.custom){let c=week().custom.find(x=>x.uid===i.uid);if(!String(f.get("name")).trim())return;c.name=String(f.get("name")).trim();c.amount=String(f.get("amount")).trim();c.department=f.get("department")}
- else {let amount=parseQuantity(f.get("qty"));if(!Number.isFinite(amount)||amount<=0||amount>100000){$("editorError").textContent="Enter a positive quantity.";return}week().overrides[i.key]={base:i.baseSignature,qty:amount,unit:f.get("unit")}}
- delete week().checks[i.key];$("recipeDialog").close();render();toast("Grocery item updated")
+ let changed=false,newName=i.name;
+ if(i.custom){let c=week().custom.find(x=>x.uid===i.uid);newName=String(f.get("name")).trim();if(!newName)return;const amount=String(f.get("amount")).trim();changed=c.name!==newName||c.amount!==amount||c.department!==f.get("department");c.name=newName;c.amount=amount;c.department=f.get("department")}
+ else {let amount=parseQuantity(f.get("qty")),unit=f.get("unit");if(!Number.isFinite(amount)||amount<=0||amount>100000){$("editorError").textContent="Enter a positive quantity.";return}const displayed=parseQuantity(qty(i.qty).replaceAll(",",""));if(amount!==displayed||unit!==(i.unit==="cups"?"cup":i.unit)){week().overrides[i.key]={base:i.baseSignature,qty:amount,unit};changed=true}}
+ if(f.has("aisle"))setAisle(newName,f.get("aisle"));if(changed)delete week().checks[i.key];$("recipeDialog").close();render();toast("Grocery item updated")
 }
 
 
@@ -131,6 +193,7 @@ function validBackup(raw){
  if(!record(raw)||raw.format!=="MealBoard backup"||raw.version!==1||!record(raw.data))fail();
  const d=raw.data, edits=d.recipeEdits??{};
  if(!date(d.week)||!record(d.weeks)||!Array.isArray(d.favorites)||!record(edits))fail();
+ if(d.aislePreferences!==undefined&&(!record(d.aislePreferences)||!Object.entries(d.aislePreferences).every(([k,v])=>safeKey(k)&&k.startsWith("item:")&&wincoIds.has(v))))fail();
  const ids=new Set(originalRecipes.map(r=>r.id));let last=builtinCount-1;
  for(const [k,r] of Object.entries(edits).sort((a,b)=>Number(a[0])-Number(b[0]))){
   let id=Number(k);if(!integer(id,0,100000)||String(id)!==k||!record(r)||r.id!==id||!text(r.name,100)||!r.name.trim()||!text(r.cuisine,60)||!text(r.protein,100)||!integer(r.minutes,1,1440)||!["Easy","Medium","Hard"].includes(r.difficulty)||!integer(r.servings,1,12)||!Array.isArray(r.ingredients)||!r.ingredients.length||!Array.isArray(r.steps)||!r.steps.every(v=>text(v)))fail();
@@ -195,14 +258,14 @@ document.addEventListener("click",async e=>{let b=e.target.closest("button");if(
  if(d.remove!==undefined){week().meals=week().meals.filter(m=>m.uid!==d.remove);render();toast("Meal removed");return}
  if(d.removeCustom!==undefined){week().custom=week().custom.filter(c=>c.uid!==d.removeCustom);delete week().checks[d.removeCustom];render();return}
  if(d.clearchecks!==undefined){week().checks={};render();toast("Checklist reset");return}
- if(d.copy!==undefined){let list=aggregate(week()).filter(i=>!marked(i));let result="MealBoard shopping list — "+weekLabel(state.week)+"\n"+departments.map(g=>{let rows=list.filter(i=>i.department===g);return rows.length?"\n"+g+"\n"+rows.map(i=>"- "+i.name+" — "+(i.custom?i.amount:unitText(i.qty,i.unit))).join("\n"):""}).join("\n");try{await navigator.clipboard.writeText(result);toast("Shopping list copied")}catch{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([result],{type:"text/plain"}));a.download="mealboard-groceries.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast("Shopping list downloaded")}return}
+ if(d.copy!==undefined){let list=aggregate(week()).filter(i=>!marked(i));let result="MealBoard shopping list — "+weekLabel(state.week)+"\n"+aisleGroups(list).map(({label:g,items:rows})=>{return rows.length?"\n"+g+"\n"+rows.map(i=>"- "+i.name+" — "+(i.custom?i.amount:unitText(i.qty,i.unit))).join("\n"):""}).join("\n");try{await navigator.clipboard.writeText(result);toast("Shopping list copied")}catch{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([result],{type:"text/plain"}));a.download="mealboard-groceries.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast("Shopping list downloaded")}return}
 });
 document.addEventListener("input",e=>{let id=e.target.id;if(id==="search"){filter.search=e.target.value;renderCards()}if(id==="dialogServings")updateIngredients()});
 document.addEventListener("change",e=>{let el=e.target;if(el.id==="backupFile"){chooseBackup(el.files[0]);return}if(["protein","cuisine","time"].includes(el.id)){filter[el.id]=el.value;renderCards();return}if(el.dataset.servings){let m=week().meals.find(m=>m.uid===el.dataset.servings);if(m){m.servings=servingNumber(el.value);el.value=m.servings;save();updateTop()}return}if(el.dataset.check!==undefined){let i=aggregate(week()).find(x=>x.key===el.dataset.check);if(i){if(el.checked)week().checks[i.key]=i.signature;else delete week().checks[i.key];render()}return}if(el.id==="hideOwned"){hideOwned=el.checked;renderGroceries()}});
 document.addEventListener("submit",e=>{
  if(e.target.id==="recipeEditor"){e.preventDefault();saveRecipe(e.target);return}
  if(e.target.id==="groceryEditor"){e.preventDefault();saveGrocery(e.target);return}
- if(e.target.id!=="customForm")return;e.preventDefault();let f=new FormData(e.target),name=String(f.get("name")).trim();if(!name)return;week().custom.push({uid:uid(),name,amount:String(f.get("amount")).trim(),department:f.get("department")});render();toast("Grocery item added")});
+ if(e.target.id!=="customForm")return;e.preventDefault();let f=new FormData(e.target),name=String(f.get("name")).trim();if(!name)return;week().custom.push({uid:uid(),name,amount:String(f.get("amount")).trim(),department:f.get("department")});if(f.get("aisle"))setAisle(name,f.get("aisle"));render();toast("Grocery item added")});
 $("recipeDialog").addEventListener("click",e=>{if(e.target===$("recipeDialog"))$("recipeDialog").close()});
 // A household code grants access to the one shared meal board. Only the publishable key is embedded.
 const SYNC_URL="https://doeayhojjouswfkslkvl.supabase.co/rest/v1/rpc/mealboard_sync";
@@ -213,10 +276,10 @@ try{let x=JSON.parse(localStorage.getItem(SYNC_STORAGE)||"null");if(x&&/^[a-f0-9
 function stable(value){if(Array.isArray(value))return "["+value.map(stable).join(",")+"]";if(value&&typeof value==="object")return "{"+Object.keys(value).sort().map(k=>JSON.stringify(k)+":"+stable(value[k])).join(",")+"}";return JSON.stringify(value)}
 function syncSnapshot(data=state){
  const weeks={};for(const [k,w] of Object.entries(data.weeks)){const clean={meals:w.meals,custom:w.custom,checks:w.checks,overrides:w.overrides||{}};if(clean.meals.length||clean.custom.length||Object.keys(clean.checks).length||Object.keys(clean.overrides).length)weeks[k]=clean}
- return JSON.parse(JSON.stringify({week:"2000-01-03",weeks,favorites:data.favorites,recipeEdits:data.recipeEdits||{}}))
+ return JSON.parse(JSON.stringify({week:"2000-01-03",weeks,favorites:data.favorites,recipeEdits:data.recipeEdits||{},...(Object.keys(data.aislePreferences||{}).length?{aislePreferences:data.aislePreferences}:{})}))
 }
 function syncBase(data){return stable(syncSnapshot(data))}
-function syncEmpty(data){const s=syncSnapshot(data);return !Object.keys(s.weeks).length&&!s.favorites.length&&!Object.keys(s.recipeEdits).length}
+function syncEmpty(data){const s=syncSnapshot(data);return !Object.keys(s.weeks).length&&!s.favorites.length&&!Object.keys(s.recipeEdits).length&&!Object.keys(s.aislePreferences||{}).length}
 function saveHousehold(){if(household)localStorage.setItem(SYNC_STORAGE,JSON.stringify(household));else localStorage.removeItem(SYNC_STORAGE)}
 function syncStatus(message){syncMessage=message;const status=$("householdStatus");if(status)status.textContent=message;let node=$("saveStatus");if(node&&household)node.textContent=message;}
 function queueSync(){if(!household)return;if(syncBase(state)!==household.base){syncStatus(syncConflict?"Sync paused — resolve changes":"Saved locally · syncing…");clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncTick(true),450)}else syncStatus(syncMessage)}
